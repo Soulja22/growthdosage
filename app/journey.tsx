@@ -155,11 +155,12 @@ export default function Journey({ user, signIn, signOut, googleReady }: Props) {
   const unknown = user && !ready;
 
   return <>
+    <a className="skip-link" href="#main-content">Skip to reading journey</a>
     <header className="site-header"><div className="header-inner">
       <a className="brand" href="/" aria-label="growthdosage home"><span className="brand-icon"><BookOpen size={23} strokeWidth={1.7}/></span><span>growthdosage<small>READ. TICK. TRACK. CONTINUE.</small></span></a>
       {user ? <div className="account"><span title={user.name}>{user.name}</span><form action={signOut} method="post" target="_top"><button aria-label="Sign out" title="Sign out"><LogOut size={18}/></button></form></div> : <GoogleLink className="header-google" href={signIn} ready={googleReady}/>}
     </div></header>
-    <main>
+    <main id="main-content">
       <section className="intro"><div><p className="eyebrow">A LITTLE EACH DAY. A JOURNEY FOR LIFE.</p><h1>One chapter closer.</h1><p className="subtitle">Your Bible. Your pace. Your progress.</p></div><span className="plan-badge"><BookOpen size={16}/> 360-day reading plan</span></section>
 
       {!user && <div className="welcome"><div><ShieldCheck size={21}/><span><strong>Make this journey yours.</strong> {googleReady ? 'Use your Google account to save your progress across devices.' : 'Google sign-in is being set up. The reading plan is ready to browse.'}</span></div><GoogleLink href={signIn} ready={googleReady}/></div>}
@@ -169,7 +170,7 @@ export default function Journey({ user, signIn, signOut, googleReady }: Props) {
       <section className="progress-card" aria-label="Reading progress" aria-busy={Boolean(unknown)}>
         <div className="progress-top"><h2>Your journey so far</h2><span className={`save-state ${pendingCount || error ? 'waiting' : ''}`} role="status">{user ? <>{error ? <CloudOff size={15}/> : <CloudCheck size={15}/>} {unknown ? 'Loading progress…' : pendingCount ? `${pendingCount} ${pendingCount === 1 ? 'change' : 'changes'} ${busy ? 'saving…' : 'waiting to sync'}` : error ? 'Sync unavailable' : 'All changes saved'}</> : 'A fresh beginning'}</span></div>
         <div className="progress-body">
-          <div className="overall"><div className="ring" style={{ '--percent': `${stats.percent}%` } as React.CSSProperties}><div><strong>{unknown ? '—' : `${percent}%`}</strong><span>complete</span></div></div><div className="overall-copy"><strong>{unknown ? 'Loading your journey' : stats.completed === 1800 ? 'Journey completed' : stats.completed ? 'Keep going' : 'Every chapter counts'}</strong><span>{unknown ? 'Retrieving saved progress' : `${stats.unique.toLocaleString()} of 1,189 unique chapters read`}</span></div></div>
+          <div className="overall"><div className="ring" role="progressbar" aria-label="Reading plan completed" aria-valuemin={0} aria-valuemax={100} aria-valuenow={unknown ? undefined : stats.percent} aria-valuetext={unknown ? 'Loading progress' : `${percent}% of reading plan completed`} style={{ '--percent': `${stats.percent}%` } as React.CSSProperties}><div><strong>{unknown ? '—' : `${percent}%`}</strong><span>plan complete</span></div></div><div className="overall-copy"><strong>{unknown ? 'Loading your journey' : stats.completed === 1800 ? 'Journey completed' : stats.completed ? 'Keep going' : 'Every chapter counts'}</strong><span>{unknown ? 'Retrieving saved progress' : `${stats.unique.toLocaleString()} of 1,189 unique chapters read`}</span></div></div>
           <div className="stat"><span>Chapters completed</span><strong>{unknown ? '—' : stats.completed.toLocaleString()}<small> / 1,800</small></strong></div>
           <div className="stat"><span>Reading days completed</span><strong>{unknown ? '—' : stats.completedDays}<small> / 360</small></strong></div>
           <div className="stat"><span>Chapters remaining</span><strong>{unknown ? '—' : stats.remaining.toLocaleString()}</strong></div>
@@ -188,11 +189,11 @@ export default function Journey({ user, signIn, signOut, googleReady }: Props) {
           const completed = count === 5;
           const expanded = openDay === day.day;
           const isCurrent = stats.currentDay === day.day;
-          return <article className={`day ${expanded ? 'expanded' : ''} ${completed ? 'completed' : ''}`} id={`day-${day.day}`} key={day.day}>
-            <button className="day-summary" aria-expanded={expanded} aria-controls={`chapters-${day.day}`} onClick={() => setOpenDay(expanded ? null : day.day)}>
-              <span className="day-name"><span className={`day-symbol ${completed ? 'done' : ''}`}>{completed ? <Check size={15}/> : String(day.day).padStart(2,'0')}</span><strong>Day {day.day}</strong>{isCurrent && <span className="current-dot" title="Current reading day"/>}</span>
+          return <article className={`day ${expanded ? 'expanded' : ''} ${completed ? 'completed' : ''} ${isCurrent ? 'current' : ''}`} id={`day-${day.day}`} key={day.day}>
+            <button className="day-summary" aria-expanded={expanded} aria-current={isCurrent ? 'step' : undefined} aria-controls={`chapters-${day.day}`} onClick={() => setOpenDay(expanded ? null : day.day)}>
+              <span className="day-name"><span className={`day-symbol ${completed ? 'done' : ''}`}>{completed ? <Check size={15}/> : String(day.day).padStart(2,'0')}</span><span className="day-label"><strong>Day {day.day}</strong>{isCurrent && <span className="current-label">Your place</span>}</span></span>
               <span className="reading-title">{readingLabel(day.chapters.slice(0,4))}</span><span className="reading-title nt-title">{readingLabel(day.chapters.slice(4))}</span>
-              <span className={`day-status ${completed ? 'done' : count ? 'started' : ''}`}>{completed ? <><Check size={13}/> Completed</> : <><span className="mini-dots">{[0,1,2,3,4].map(i=><i key={i} className={i<count?'filled':''}/>)}</span>{count} / 5</>}</span><ChevronDown className="day-chevron" size={17}/>
+              <span className={`day-status ${completed ? 'done' : count ? 'started' : ''}`}>{completed ? <><Check size={13}/> Completed</> : <><span className="mini-dots" aria-hidden="true">{[0,1,2,3,4].map(i=><i key={i} className={i<count?'filled':''}/>)}</span><span>{count} / 5<span className="sr-only"> chapters completed</span></span></>}</span><ChevronDown className="day-chevron" size={17}/>
             </button>
             {expanded && <div className="chapter-panel" id={`chapters-${day.day}`}>
               <div className="chapter-groups">{(['OT','NT'] as const).map(testament => <fieldset key={testament}><legend>{testament === 'OT' ? 'Old Testament' : 'New Testament'}<span>{testament === 'OT' ? '4 chapters' : '1 chapter'}</span></legend><div className="chapter-options">{day.chapters.filter(c => c.testament === testament).map(c => <label key={c.id} className={`chapter ${progress[c.id]?.checked ? 'checked' : ''} ${!user ? 'locked' : ''}`}><input type="checkbox" aria-label={`Day ${day.day}, ${c.book} chapter ${c.chapter}${c.pass > 1 ? ', repeat reading' : ''}`} checked={Boolean(progress[c.id]?.checked)} disabled={!user || !ready || Boolean(pending[c.id])} onChange={e => toggle(c.id,e.target.checked)}/><span>{c.book} {c.chapter}{c.pass > 1 && <small>Repeat reading</small>}</span></label>)}</div></fieldset>)}</div>
