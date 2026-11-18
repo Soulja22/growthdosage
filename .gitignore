@@ -28,6 +28,11 @@ yarn-error.log*
 
 # Local environment and keys
 .env*
+!.env.example
+/.vercel/
+*.db
+*.db-shm
+*.db-wal
 .dev.vars*
 !.dev.vars.example
 client_secret*.json

@@ -1,7 +1,7 @@
 import { headers } from 'next/headers';
-import { env } from 'cloudflare:workers';
+import { getRuntimeEnv } from '@/lib/runtime-env';
 import { currentReader, authConfigured } from '../lib/google-auth';
 export async function getReader() {
-  return currentReader((await headers()).get('cookie') ?? '', env);
+  return currentReader((await headers()).get('cookie') ?? '', getRuntimeEnv());
 }
-export function isGoogleReady() { return authConfigured(env); }
+export function isGoogleReady() { return authConfigured(getRuntimeEnv()); }

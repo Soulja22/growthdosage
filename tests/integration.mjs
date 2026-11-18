@@ -1,4 +1,4 @@
-// Local built Worker only. Seed hashed test sessions directly in local D1;
+// Local built Worker or Next.js only. Seed hashed test sessions directly in local SQLite;
 // production has no test sign-in route and never trusts identity headers.
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
@@ -7,13 +7,18 @@ import { DatabaseSync } from 'node:sqlite';
 import { randomToken, tokenHash } from '../lib/google-auth.ts';
 const require = createRequire(import.meta.url);
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
-const base = 'http://127.0.0.1:8787';
+const base = process.env.TEST_BASE_URL || 'http://127.0.0.1:8787';
+assert.ok(['127.0.0.1', 'localhost'].includes(new URL(base).hostname), 'Integration tests must never target a hosted application');
 const run = Date.now();
 const alice = `google:qa-alice-${run}`, bob = `google:qa-bob-${run}`;
 const tokens = {[alice]:randomToken(),[bob]:randomToken()};
-const files=(await readdir('.wrangler/state/v3/d1/miniflare-D1DatabaseObject')).filter(f=>f.endsWith('.sqlite') && f !== 'metadata.sqlite');
-assert.equal(files.length,1,'Select an unambiguous local D1 database');
-const sqlite=new DatabaseSync(`.wrangler/state/v3/d1/miniflare-D1DatabaseObject/${files[0]}`);
+let databasePath = process.env.TEST_SQLITE_PATH;
+if (!databasePath) {
+  const files=(await readdir('.wrangler/state/v3/d1/miniflare-D1DatabaseObject')).filter(f=>f.endsWith('.sqlite') && f !== 'metadata.sqlite');
+  assert.equal(files.length,1,'Select an unambiguous local D1 database');
+  databasePath = `.wrangler/state/v3/d1/miniflare-D1DatabaseObject/${files[0]}`;
+}
+const sqlite=new DatabaseSync(databasePath);
 sqlite.exec('PRAGMA busy_timeout=10000');
 for(const user of [alice,bob]) {
   sqlite.prepare('INSERT INTO readers (user_id,created_at) VALUES (?,?)').run(user,Date.now());
@@ -72,8 +77,8 @@ try {
   // Failed saves remain visible and survive refresh via a per-account outbox.
   await page.route('**/api/progress',route=>route.request().method()==='PUT'?route.abort():route.continue());
   await page.getByRole('checkbox',{name:'Day 1, Genesis chapter 1',exact:true}).check();
-  await page.getByRole('alert').waitFor();
-  await page.reload();await page.getByRole('alert').waitFor();
+  await page.locator('.notice[role="alert"]').waitFor();
+  await page.reload();await page.locator('.notice[role="alert"]').waitFor();
   await page.locator('#day-1 .day-summary').click();
   assert.equal(await page.getByRole('checkbox',{name:'Day 1, Genesis chapter 1',exact:true}).isChecked(),true);
   await page.unroute('**/api/progress');await page.getByRole('button',{name:'Retry',exact:true}).click();

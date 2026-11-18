@@ -18,21 +18,59 @@ The repeated schedule was explicitly selected because 360 x 5 cannot cover 1,189
 1. Open [Google Auth Platform](https://console.cloud.google.com/auth/overview) and select or create your Google Cloud project.
 2. Set the app name to **growthdosage**, complete Branding, and choose External audience if anyone should be able to sign in.
 3. Create an OAuth client with application type **Web application**.
-4. Add this exact authorized redirect URI for the current deployment:
+4. Add `https://YOUR-PRODUCTION-DOMAIN/auth/google/callback` as the authorized redirect URI. For the existing Cloudflare deployment this is:
 
    `https://my-bible-journey.property-wea-9026.chatgpt.site/auth/google/callback`
 
-5. For local development, also add `http://127.0.0.1:5173/auth/google/callback`.
+5. Use a separate development OAuth project for local development. Register `http://localhost:3000/auth/google/callback` for Next.js, or `http://127.0.0.1:5173/auth/google/callback` for the Cloudflare preview.
 6. Store `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` as runtime environment variables, marking the secret as sensitive. Set `APP_URL` to the site's origin, without a path.
-7. Redeploy after changing production environment variables. If Google lists the app as Testing, add test users; publish the OAuth app's audience when ready for general access.
+7. Redeploy after changing production environment variables. Publish the External audience for general access and complete Google's brand verification, including the public homepage, privacy policy, and domain ownership requirements. Google's test-user restriction has an exception for the basic sign-in scopes used here.
 
 Only `openid email profile` is requested. Google passwords, access tokens, and refresh tokens are not retained. Until valid credentials are configured, the app honestly shows that Google sign-in is awaiting setup; no placeholder credentials enable real login.
 
 Official guidance: [Google OpenID Connect](https://developers.google.com/identity/openid-connect/openid-connect).
 
-## Run locally
+## Deploy to Vercel
 
-Requires Node.js 22.13 or newer. Run:
+`vercel.json` selects the native Next.js build. The original `npm run build` still targets Cloudflare Workers.
+
+### First deployment: get the URL
+
+Import `Soulja22/growthdosage`, branch `main`, framework **Next.js**, root directory `./`, and Node **24.x**. Leave command/output overrides disabled so `vercel.json` supplies:
+
+- Install: `npm ci`
+- Build: `npm run build:vercel`
+- Output: `.next`
+
+No environment variables are required for this first deployment. The tracker renders with sign-in disabled until setup is complete. Use the stable production domain Vercel assigns, not an individual deployment/preview URL, for Google OAuth.
+
+### Connect persistent storage and Google
+
+Create a hosted **libSQL** database (for example, a Turso libSQL database) and obtain its URL and database auth token. The driver is `@libsql/client`; choose the libSQL engine, not the newer Turso engine. See [Turso's Vercel guide](https://docs.turso.tech/integrations/vercel).
+
+In Vercel **Settings → Environment Variables**, add these for **Production**:
+
+| Variable | Value |
+| --- | --- |
+| `APP_URL` | Your stable HTTPS production origin, with no path |
+| `TURSO_DATABASE_URL` | Your remote `libsql://...` database URL |
+| `TURSO_AUTH_TOKEN` | Database auth token (sensitive) |
+| `GOOGLE_CLIENT_ID` | Your Web application OAuth client ID |
+| `GOOGLE_CLIENT_SECRET` | OAuth client secret (sensitive) |
+
+Register `APP_URL` followed by `/auth/google/callback` in Google, then redeploy the latest `main` commit. The Vercel build applies versioned database migrations before compiling. Subsequent builds preserve existing data. Use separate development database/OAuth credentials for preview deployments.
+
+Vercel cannot use the Sites-managed D1 binding. A new libSQL database starts empty; the original D1 records remain unchanged. Existing reading records are **not automatically copied** between databases. Local database files are rejected on Vercel because its serverless filesystem is not durable storage.
+
+### Next.js development
+
+Use Node 24.x and `npm ci`. Copy `.env.example` to `.env.local`; configure a development database and Google client. You may use `TURSO_DATABASE_URL=file:./growthdosage.db` locally without a database token. Apply migrations with `node --env-file=.env.local scripts/migrate-libsql.mjs`, then run `npm run dev:vercel`. Next.js reads `.env.local` automatically.
+
+`npm run build:vercel` produces a standard `.next` application; `npm run start:vercel` serves it. For local production builds, apply migrations with the `--env-file` command above first; Vercel supplies its configured variables directly during deployment.
+
+## Cloudflare development
+
+Requires Node.js 24.x. Run:
 
 ```sh
 npm run install:ci
@@ -58,7 +96,9 @@ npm run build
 
 For local browser/API integration checks, run `npm start -- --port 8787 --var APP_URL:http://127.0.0.1:8787 --var GOOGLE_CLIENT_ID:local-test-client --var GOOGLE_CLIENT_SECRET:local-test-only`, and run `node tests/integration.mjs`. These tests require Playwright and installed Microsoft Edge; `PLAYWRIGHT_MODULE` can point to a bundled Playwright package. They seed test sessions only into the local D1 file and never target production. Stop other previews that use the same database before running them.
 
-Security tests verify Google JWT signatures and claims, state/nonce/PKCE handling, replay prevention, browser binding, session hashing/expiry, and sign-out. Tracker tests cover per-account isolation, automatic saving, refresh, interrupted-save recovery, mobile layout, and completion rules.
+Security tests verify Google JWT signatures and claims, state/nonce/PKCE handling, replay prevention, browser binding, session hashing/expiry, and sign-out. Tracker tests cover per-account isolation, automatic saving, refresh, interrupted-save recovery, mobile layout, and completion rules. Database tests cover libSQL migrations, transaction rollback, returned rows, and session expiry. Run `npm run build:vercel` to check the Next.js production build.
+
+For Next.js integration checks, migrate a disposable local libSQL file, start `npm run start:vercel -- --hostname 127.0.0.1 --port 3000` with `APP_URL=http://localhost:3000`, `TURSO_DATABASE_URL=file:./outputs/vercel-test.db`, and non-secret test values for the Google variables. Run `tests/integration.mjs` with `TEST_BASE_URL=http://localhost:3000` and `TEST_SQLITE_PATH=outputs/vercel-test.db`. Use `localhost` in browser requests because Next.js normalizes loopback request URLs to it. Tests seed local hashed sessions without any production authentication bypass. The suite refuses remote test targets.
 
 ## Deployment and storage
 
@@ -67,5 +107,3 @@ The current deployment uses Sites, Cloudflare Workers, and Cloudflare D1. `.open
 Production settings are `APP_URL`, `GOOGLE_CLIENT_ID`, and `GOOGLE_CLIENT_SECRET`; store real values only in the hosting secret manager. Never commit downloaded OAuth credentials, `.dev.vars`, local database files, sessions, or generated outputs.
 
 Google's immutable subject ID keys each reader's data. Sessions use random opaque tokens in HttpOnly, Secure, SameSite cookies; only token hashes are stored in D1. Old records from the original sign-in provider are preserved in the database and are not automatically joined by email. Any transfer of existing records requires verification of both accounts.
-
-
