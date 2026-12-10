@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ArrowRight, BookOpen, Check, ChevronDown, ChevronLeft, ChevronRight, CloudCheck, CloudOff, LogOut, ShieldCheck, Bookmark, CircleCheck } from 'lucide-react';
+import { ArrowRight, BookOpen, BookCheck, CalendarDays, Check, ChevronDown, ChevronLeft, ChevronRight, CloudCheck, CloudOff, LogOut, ShieldCheck, Bookmark, CircleCheck } from 'lucide-react';
 import { PLAN, readingLabel, summarize, type Progress, type RecordValue } from '../lib/plan';
 
 type Pending = { id: number; checked: boolean; revision: number };
@@ -171,9 +171,9 @@ export default function Journey({ user, signIn, signOut, googleReady }: Props) {
         <div className="progress-top"><h2>Your journey so far</h2><span className={`save-state ${pendingCount || error ? 'waiting' : ''}`} role="status">{user ? <>{error ? <CloudOff size={15}/> : <CloudCheck size={15}/>} {unknown ? 'Loading progress…' : pendingCount ? `${pendingCount} ${pendingCount === 1 ? 'change' : 'changes'} ${busy ? 'saving…' : 'waiting to sync'}` : error ? 'Sync unavailable' : 'All changes saved'}</> : 'A fresh beginning'}</span></div>
         <div className="progress-body">
           <div className="overall"><div className="ring" role="progressbar" aria-label="Reading plan completed" aria-valuemin={0} aria-valuemax={100} aria-valuenow={unknown ? undefined : stats.percent} aria-valuetext={unknown ? 'Loading progress' : `${percent}% of reading plan completed`} style={{ '--percent': `${stats.percent}%` } as React.CSSProperties}><div><strong>{unknown ? '—' : `${percent}%`}</strong><span>plan complete</span></div></div><div className="overall-copy"><strong>{unknown ? 'Loading your journey' : stats.completed === 1800 ? 'Journey completed' : stats.completed ? 'Keep going' : 'Every chapter counts'}</strong><span>{unknown ? 'Retrieving saved progress' : `${stats.unique.toLocaleString()} of 1,189 unique chapters read`}</span></div></div>
-          <div className="stat"><span>Chapters completed</span><strong>{unknown ? '—' : stats.completed.toLocaleString()}<small> / 1,800</small></strong></div>
-          <div className="stat"><span>Reading days completed</span><strong>{unknown ? '—' : stats.completedDays}<small> / 360</small></strong></div>
-          <div className="stat"><span>Chapters remaining</span><strong>{unknown ? '—' : stats.remaining.toLocaleString()}</strong></div>
+          <div className="stat"><span className="stat-label"><BookCheck size={17} aria-hidden="true"/>Chapters completed</span><strong>{unknown ? '—' : stats.completed.toLocaleString()}<small> / 1,800</small></strong></div>
+          <div className="stat"><span className="stat-label"><CalendarDays size={17} aria-hidden="true"/>Reading days completed</span><strong>{unknown ? '—' : stats.completedDays}<small> / 360</small></strong></div>
+          <div className="stat"><span className="stat-label"><BookOpen size={17} aria-hidden="true"/>Chapters remaining</span><strong>{unknown ? '—' : stats.remaining.toLocaleString()}</strong></div>
         </div>
         <div className="progress-bottom"><span className="tiny-dot"/>4 Old Testament + 1 New Testament chapter each day<span className="plan-note">Includes repeat readings</span></div>
       </section>
