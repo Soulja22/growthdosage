@@ -6,7 +6,8 @@ export type AuthEnv = {
 };
 export type Reader = { userId: string; email: string; displayName: string };
 const googleKeys = createRemoteJWKSet(new URL('https://www.googleapis.com/oauth2/v3/certs'));
-const TTL = 30 * 24 * 60 * 60;
+export const SESSION_TTL_SECONDS = 90 * 24 * 60 * 60;
+const SESSION_RENEW_INTERVAL_SECONDS = 24 * 60 * 60;
 const encoder = new TextEncoder();
 const noCache = { 'Cache-Control': 'private, no-store', 'Referrer-Policy': 'no-referrer' };
 export function appOrigin(env: AuthEnv): string {
@@ -49,6 +50,44 @@ export async function currentReader(cookieHeader: string, env: AuthEnv): Promise
   if (!token || !env.DB) return null;
   return env.DB.prepare('SELECT s.user_id AS userId, a.email, a.display_name AS displayName FROM sessions s JOIN google_accounts a ON a.user_id = s.user_id WHERE s.token_hash = ? AND s.expires_at > ?')
     .bind(await tokenHash(token),Date.now()).first<Reader>();
+}
+
+// A remembered session is renewed by the signed-in page, at most once a day.
+// Keep the existing opaque token so open tabs and pending reading saves remain valid.
+export async function renewSession(request: Request, env: AuthEnv): Promise<Response> {
+  const json = (body: unknown, status = 200, extraHeaders: Record<string,string> = {}) =>
+    Response.json(body,{status,headers:{...noCache,Vary:'Cookie',...extraHeaders}});
+  if (request.method !== 'POST') return json({error:'Use POST to renew your session.'},405,{Allow:'POST'});
+  const origin = appOrigin(env);
+  if (request.headers.get('origin') !== origin || new URL(request.url).origin !== origin || request.headers.get('sec-fetch-site') === 'cross-site')
+    return json({error:'Invalid request origin.'},403);
+  const token = cookieValue(request.headers.get('cookie') ?? '',cookieName(env,'session'));
+  if (!token) return json({error:'Please sign in to continue.'},401);
+  if (!env.DB) return json({error:'Session renewal is temporarily unavailable.'},503);
+  try {
+    const hash = await tokenHash(token);
+    const readSession = (now: number) => env.DB!.prepare('SELECT s.expires_at AS expiresAt FROM sessions s JOIN google_accounts a ON a.user_id = s.user_id WHERE s.token_hash = ? AND s.expires_at > ?')
+      .bind(hash,now).first<{expiresAt:number}>();
+    const now = Date.now();
+    const session = await readSession(now);
+    if (!session) return json({error:'Please sign in to continue.'},401);
+    if (session.expiresAt > now + (SESSION_TTL_SECONDS - SESSION_RENEW_INTERVAL_SECONDS)*1000)
+      return json({renewed:false});
+
+    const renewedAt = Date.now();
+    // Recheck validity in the write itself: logout, expiry, or account removal
+    // between the read and write must never recreate access.
+    const updated = await env.DB.prepare('UPDATE sessions SET expires_at = ? WHERE token_hash = ? AND expires_at > ? AND expires_at <= ? AND EXISTS (SELECT 1 FROM google_accounts a WHERE a.user_id = sessions.user_id) RETURNING expires_at AS expiresAt')
+      .bind(renewedAt + SESSION_TTL_SECONDS*1000,hash,renewedAt,renewedAt + (SESSION_TTL_SECONDS - SESSION_RENEW_INTERVAL_SECONDS)*1000).first<{expiresAt:number}>();
+    if (!updated) {
+      // A concurrent tab may have renewed first. A revoked/expired session
+      // instead returns 401 and never receives a replacement cookie.
+      return await readSession(Date.now()) ? json({renewed:false}) : json({error:'Please sign in to continue.'},401);
+    }
+    return json({renewed:true},200,{'Set-Cookie':authCookie(env,'session',token,SESSION_TTL_SECONDS)});
+  } catch {
+    return json({error:'Session renewal is temporarily unavailable.'},503);
+  }
 }
 
 export async function startGoogleSignIn(request: Request, env: AuthEnv): Promise<Response> {
@@ -111,9 +150,9 @@ export async function finishGoogleSignIn(request: Request, env: AuthEnv, depende
       env.DB!.prepare('INSERT INTO google_accounts (user_id, email, display_name) VALUES (?, ?, ?) ON CONFLICT(user_id) DO UPDATE SET email = excluded.email, display_name = excluded.display_name').bind(reader.userId,reader.email,reader.displayName),
       env.DB!.prepare('DELETE FROM sessions WHERE token_hash = ?').bind(oldSession ? await tokenHash(oldSession) : ''),
       env.DB!.prepare('DELETE FROM sessions WHERE token_hash IN (SELECT token_hash FROM sessions WHERE expires_at <= ? LIMIT 100)').bind(Date.now()),
-      env.DB!.prepare('INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)').bind(await tokenHash(session),reader.userId,Date.now()+TTL*1000),
+      env.DB!.prepare('INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)').bind(await tokenHash(session),reader.userId,Date.now()+SESSION_TTL_SECONDS*1000),
     ]);
-    return redirect(env,'/',[clearAttempt,authCookie(env,'session',session,TTL)]);
+    return redirect(env,'/dashboard',[clearAttempt,authCookie(env,'session',session,SESSION_TTL_SECONDS)]);
   } catch { return fail('failed'); }
 }
 

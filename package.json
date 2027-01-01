@@ -17,6 +17,7 @@
     "lint": "eslint . --ignore-pattern dist --ignore-pattern .next",
     "db:generate": "drizzle-kit generate",
     "test": "node --test tests/plan.test.mjs tests/auth.test.mjs tests/database.test.mjs",
+    "test:access": "node --test tests/access.test.mjs",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

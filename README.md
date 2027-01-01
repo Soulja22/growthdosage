@@ -2,7 +2,18 @@
 
 Read. Tick. Track. Continue.
 
-A responsive, single-page Bible reading tracker with **Google OAuth**, per-reader database records, automatic saving, and recovery for interrupted saves.
+A responsive Bible reading app with a public welcome page, a private reading dashboard, **Google OAuth**, per-reader database records, automatic saving, and recovery for interrupted saves.
+
+## Welcome and account access
+
+- `/` introduces the app and offers **Sign in** or **Create account**, both through Google. A first Google sign-in creates the reader's account; returning readers use the same account.
+- `/dashboard` contains the complete reading tracker. Its server-rendered page requires a valid session before returning any dashboard content. Signed-out visitors opening this URL return to the welcome page.
+- A reader with a valid session who opens `/` goes straight to `/dashboard`. Successful Google sign-in also ends there.
+- The dashboard shows the reader's name and a sign-out control. It no longer includes guest browsing or repeated sign-in prompts.
+- The persistent session lasts 90 days and renews during normal use, at most once per day. Closing a normal browser window does not sign the reader out. Sign-out revokes access immediately; long inactivity, removed browser cookies, or private browsing can require another sign-in.
+- The browser checks the session on entry, return to the tab, reconnection, and periodically while visible. Only an explicit unauthorized response sends the reader back to sign-in; temporary network failures preserve pending reading changes.
+
+Session cookies remain HttpOnly, SameSite=Lax, and Secure on HTTPS. `/auth/session` only accepts same-origin POST requests for an existing valid session. It cannot revive expired or revoked access, and renewal does not change the account or reading records.
 
 ## Reading plan
 
@@ -42,7 +53,7 @@ Import `Soulja22/growthdosage`, branch `main`, framework **Next.js**, root direc
 - Build: `npm run build:vercel`
 - Output: `.next`
 
-No environment variables are required for this first deployment. The tracker renders with sign-in disabled until setup is complete. Use the stable production domain Vercel assigns, not an individual deployment/preview URL, for Google OAuth.
+No environment variables are required for this first deployment. The welcome page renders with sign-in disabled until setup is complete. Use the stable production domain Vercel assigns, not an individual deployment/preview URL, for Google OAuth.
 
 ### Connect persistent storage and Google
 
@@ -90,20 +101,24 @@ Copy `.dev.vars.example` to `.dev.vars` and fill in your Google credentials. The
 
 ```sh
 npm test
+npm run lint
+npm run build:vercel
 npm run typecheck
-npm run build
+npm run test:access
 ```
+
+`test:access` runs against the existing Next.js production build. It starts its own localhost server, creates and migrates a temporary SQLite database, seeds local test sessions, and removes the fixture afterward. It checks public/private page separation (including React Server Component responses), returning-reader redirects, per-account access, remembered-session renewal, and sign-out without changing saved readings. It refuses hosted targets and does not need Google credentials or browser automation.
 
 For local browser/API integration checks, run `npm start -- --port 8787 --var APP_URL:http://127.0.0.1:8787 --var GOOGLE_CLIENT_ID:local-test-client --var GOOGLE_CLIENT_SECRET:local-test-only`, and run `node tests/integration.mjs`. These tests require Playwright and installed Microsoft Edge; `PLAYWRIGHT_MODULE` can point to a bundled Playwright package. They seed test sessions only into the local D1 file and never target production. Stop other previews that use the same database before running them.
 
-Security tests verify Google JWT signatures and claims, state/nonce/PKCE handling, replay prevention, browser binding, session hashing/expiry, and sign-out. Tracker tests cover per-account isolation, automatic saving, refresh, interrupted-save recovery, mobile layout, and completion rules. Database tests cover libSQL migrations, transaction rollback, returned rows, and session expiry. Run `npm run build:vercel` to check the Next.js production build.
+Security tests verify Google JWT signatures and claims, state/nonce/PKCE handling, replay prevention, browser binding, session hashing/expiry, rolling renewal, revocation races, and sign-out. Tracker tests cover per-account isolation, automatic saving, refresh, interrupted-save recovery, mobile layout, and completion rules. Database tests cover libSQL migrations, transaction rollback, returned rows, and session expiry. Run `npm run build` separately to check the Cloudflare build.
 
 For Next.js integration checks, migrate a disposable local libSQL file, start `npm run start:vercel -- --hostname 127.0.0.1 --port 3000` with `APP_URL=http://localhost:3000`, `TURSO_DATABASE_URL=file:./outputs/vercel-test.db`, and non-secret test values for the Google variables. Run `tests/integration.mjs` with `TEST_BASE_URL=http://localhost:3000` and `TEST_SQLITE_PATH=outputs/vercel-test.db`. Use `localhost` in browser requests because Next.js normalizes loopback request URLs to it. Tests seed local hashed sessions without any production authentication bypass. The suite refuses remote test targets.
 
 ## Deployment and storage
 
-The current deployment uses Sites, Cloudflare Workers, and Cloudflare D1. `.openai/hosting.json` preserves the existing Site/database identity. Hosted migrations are applied during publication. Keep that identity when updating this deployment. Source is also available at [Soulja22/growthdosage](https://github.com/Soulja22/growthdosage).
+The current Vercel deployment is [growthdosage.vercel.app](https://growthdosage.vercel.app/) and uses the remote libSQL database configured in Vercel. The original Sites/Cloudflare deployment remains supported; `.openai/hosting.json` preserves its existing Site/D1 identity, and hosted migrations are applied during publication. Keep those identities when updating either deployment. Source is available at [Soulja22/growthdosage](https://github.com/Soulja22/growthdosage).
 
 Production settings are `APP_URL`, `GOOGLE_CLIENT_ID`, and `GOOGLE_CLIENT_SECRET`; store real values only in the hosting secret manager. Never commit downloaded OAuth credentials, `.dev.vars`, local database files, sessions, or generated outputs.
 
-Google's immutable subject ID keys each reader's data. Sessions use random opaque tokens in HttpOnly, Secure, SameSite cookies; only token hashes are stored in D1. Old records from the original sign-in provider are preserved in the database and are not automatically joined by email. Any transfer of existing records requires verification of both accounts.
+Google's immutable subject ID keys each reader's data. Sessions use random opaque tokens in HttpOnly, Secure, SameSite cookies; only token hashes are stored in the database. Old records from the original sign-in provider are preserved in the database and are not automatically joined by email. Any transfer of existing records requires verification of both accounts.
