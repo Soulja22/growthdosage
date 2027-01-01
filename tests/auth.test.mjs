@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { readFileSync, readdirSync } from 'node:fs';
 import { generateKeyPair, exportJWK, createLocalJWKSet, SignJWT } from 'jose';
-import { startGoogleSignIn, finishGoogleSignIn, currentReader, endSession, verifyGoogleIdentity, authCookie, randomToken, tokenHash } from '../lib/google-auth.ts';
+import { startGoogleSignIn, finishGoogleSignIn, currentReader, endSession, renewSession, verifyGoogleIdentity, authCookie, randomToken, tokenHash, SESSION_TTL_SECONDS } from '../lib/google-auth.ts';
 
 const {privateKey,publicKey}=await generateKeyPair('RS256');
 const jwk=await exportJWK(publicKey);jwk.kid='test-key';jwk.alg='RS256';
@@ -46,8 +46,9 @@ test('Google callback validates signed identity, creates hashed session, and can
     assert.equal(options.body.get('client_secret'),'test-only-secret');assert.ok(options.body.get('code_verifier'));
     return Response.json({id_token:await idToken(s.nonce)});
   }});
-  assert.equal(response.headers.get('location'),'https://growthdosage.test/');
+  assert.equal(response.headers.get('location'),'https://growthdosage.test/dashboard');
   const sessionCookie=cookie(response,'session');assert.ok(sessionCookie);
+  assert.match(response.headers.getSetCookie().find(c=>c.startsWith('__Host-growthdosage_session=')),new RegExp(`Max-Age=${SESSION_TTL_SECONDS}; Secure$`));
   assert.deepEqual({...await currentReader(sessionCookie,env)},{userId:'google:alice',email:'alice@example.test',displayName:'Alice'});
   const row=sqlite.prepare('SELECT * FROM sessions').get();
   assert.equal(row.token_hash,await tokenHash(sessionCookie.split('=')[1]));
@@ -96,4 +97,126 @@ test('unknown, duplicate, forged and expired session cookies fail closed',async(
   assert.equal(await currentReader(value,env),null);
   assert.match(authCookie(env,'session',token,60),/^__Host-.*; Secure$/);
   assert.doesNotMatch(authCookie({...env,APP_URL:'http://127.0.0.1:8787'},'session',token,60),/__Host-|Secure/);
+});
+
+async function rememberedSession(fixture,expiresAt=Date.now()+30*24*60*60*1000) {
+  const {sqlite}=fixture;
+  const token=randomToken();
+  sqlite.prepare('INSERT INTO readers (user_id,created_at) VALUES (?,?)').run('google:alice',Date.now());
+  sqlite.prepare('INSERT INTO google_accounts (user_id,email,display_name) VALUES (?,?,?)').run('google:alice','alice@example.test','Alice');
+  sqlite.prepare('INSERT INTO sessions (token_hash,user_id,expires_at) VALUES (?,?,?)').run(await tokenHash(token),'google:alice',expiresAt);
+  return {token,cookie:`__Host-growthdosage_session=${token}`};
+}
+function renewalRequest(env,sessionCookie,{method='POST',origin=env.APP_URL,url=`${env.APP_URL}/auth/session`,fetchSite='same-origin'}={}) {
+  const headers=new Headers({cookie:sessionCookie,'sec-fetch-site':fetchSite});
+  if(origin!==null)headers.set('origin',origin);
+  return new Request(url,{method,headers});
+}
+test('remembered sessions renew for 90 days without replacing tokens or reading progress',async()=>{
+  const fixture=setup();const {env,sqlite}=fixture;
+  const session=await rememberedSession(fixture);
+  sqlite.prepare('INSERT INTO progress (user_id,assignment_id,checked,revision,updated_at) VALUES (?,?,?,?,?)').run('google:alice',0,1,7,123456);
+  const previousProgress={...sqlite.prepare('SELECT * FROM progress').get()};
+  const before=Date.now();
+  const response=await renewSession(renewalRequest(env,session.cookie),env);
+  const after=Date.now();
+  assert.equal(response.status,200);assert.deepEqual(await response.json(),{renewed:true});
+  assert.equal(cookie(response,'session'),session.cookie);
+  assert.match(response.headers.get('set-cookie'),new RegExp(`; Path=/; HttpOnly; SameSite=Lax; Max-Age=${SESSION_TTL_SECONDS}; Secure$`));
+  assert.equal(response.headers.get('cache-control'),'private, no-store');
+  assert.equal(response.headers.get('vary'),'Cookie');
+  const row=sqlite.prepare('SELECT * FROM sessions').get();
+  assert.equal(row.token_hash,await tokenHash(session.token));
+  assert.ok(row.expires_at>=before+SESSION_TTL_SECONDS*1000 && row.expires_at<=after+SESSION_TTL_SECONDS*1000);
+  assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM sessions').get().n,1);
+  assert.deepEqual({...sqlite.prepare('SELECT * FROM progress').get()},previousProgress);
+  assert.equal((await currentReader(session.cookie,env)).userId,'google:alice');
+});
+test('recent remembered sessions do not rewrite expiry or emit redundant cookies',async()=>{
+  const fixture=setup();const {env,sqlite}=fixture;
+  const expiry=Date.now()+(SESSION_TTL_SECONDS-3600)*1000;
+  const session=await rememberedSession(fixture,expiry);
+  const response=await renewSession(renewalRequest(env,session.cookie),env);
+  assert.equal(response.status,200);assert.deepEqual(await response.json(),{renewed:false});
+  assert.equal(response.headers.get('set-cookie'),null);
+  assert.equal(sqlite.prepare('SELECT expires_at FROM sessions').get().expires_at,expiry);
+});
+test('concurrent tabs renew a due session only once',async()=>{
+  const fixture=setup();const {env,sqlite}=fixture;
+  const session=await rememberedSession(fixture);
+  const responses=await Promise.all([renewSession(renewalRequest(env,session.cookie),env),renewSession(renewalRequest(env,session.cookie),env)]);
+  assert.ok(responses.every(r=>r.status===200));
+  const bodies=await Promise.all(responses.map(r=>r.json()));
+  assert.equal(bodies.filter(b=>b.renewed).length,1);
+  assert.equal(responses.filter(r=>r.headers.has('set-cookie')).length,1);
+  assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM sessions').get().n,1);
+});
+test('renewal rejects missing, unknown, duplicate, expired and revoked sessions',async()=>{
+  const fixture=setup();const {env,sqlite}=fixture;
+  const session=await rememberedSession(fixture);
+  for(const value of ['',`__Host-growthdosage_session=${randomToken()}`,`${session.cookie}; ${session.cookie}`,'__Host-growthdosage_session=invalid']) {
+    const response=await renewSession(renewalRequest(env,value),env);
+    assert.equal(response.status,401);assert.equal(response.headers.get('set-cookie'),null);
+  }
+  sqlite.prepare('UPDATE sessions SET expires_at=0').run();
+  assert.equal((await renewSession(renewalRequest(env,session.cookie),env)).status,401);
+  sqlite.prepare('DELETE FROM sessions').run();
+  assert.equal((await renewSession(renewalRequest(env,session.cookie),env)).status,401);
+  assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM sessions').get().n,0);
+  assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM google_accounts').get().n,1);
+});
+test('renewal requires a same-origin POST and refuses cross-site or missing-origin requests',async()=>{
+  const fixture=setup();const {env,sqlite}=fixture;
+  const session=await rememberedSession(fixture);
+  const expiry=sqlite.prepare('SELECT expires_at FROM sessions').get().expires_at;
+  for(const [options,status] of [[{method:'GET'},405],[{origin:null},403],[{origin:'https://other.test'},403],[{url:'https://other.test/auth/session'},403],[{fetchSite:'cross-site'},403]]) {
+    const response=await renewSession(renewalRequest(env,session.cookie,options),env);
+    assert.equal(response.status,status);assert.equal(response.headers.get('set-cookie'),null);
+    if(status===405)assert.equal(response.headers.get('allow'),'POST');
+  }
+  assert.equal(sqlite.prepare('SELECT expires_at FROM sessions').get().expires_at,expiry);
+});
+test('renewal never restores access revoked, expired or removed between lookup and update',async()=>{
+  for(const mutation of ['DELETE FROM sessions','UPDATE sessions SET expires_at=0','DELETE FROM google_accounts']) {
+    const fixture=setup();const {env,sqlite}=fixture;
+    const session=await rememberedSession(fixture);
+    const prepare=env.DB.prepare;
+    let intercepted=false;
+    env.DB.prepare=sql=>{
+      const statement=prepare(sql);
+      if(sql.startsWith('SELECT s.expires_at')) {
+        const first=statement.first;
+        statement.first=async()=>{
+          const row=await first();
+          if(!intercepted){intercepted=true;sqlite.exec(mutation);}
+          return row;
+        };
+      }
+      return statement;
+    };
+    const response=await renewSession(renewalRequest(env,session.cookie),env);
+    assert.equal(response.status,401,mutation);assert.equal(response.headers.get('set-cookie'),null,mutation);
+    assert.equal(await currentReader(session.cookie,env),null,mutation);
+  }
+});
+test('sign-out invalidates a renewed session without removing the reader account',async()=>{
+  const fixture=setup();const {env,sqlite}=fixture;
+  const session=await rememberedSession(fixture);
+  const renewed=await renewSession(renewalRequest(env,session.cookie),env);
+  assert.equal(renewed.status,200);
+  const response=await endSession(new Request(`${env.APP_URL}/auth/logout`,{method:'POST',headers:{origin:env.APP_URL,cookie:cookie(renewed,'session')}}),env);
+  assert.equal(response.status,303);assert.equal(response.headers.get('location'),`${env.APP_URL}/`);
+  assert.match(response.headers.get('set-cookie'),/Max-Age=0/);
+  assert.equal(await currentReader(session.cookie,env),null);
+  assert.equal((await renewSession(renewalRequest(env,session.cookie),env)).status,401);
+  assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM google_accounts').get().n,1);
+});
+test('renewal failures do not issue cookies or disclose server errors',async()=>{
+  const fixture=setup();const {env}=fixture;
+  const session=await rememberedSession(fixture);
+  for(const DB of [undefined,{prepare(){throw new Error('Internal database failure');}}]) {
+    const response=await renewSession(renewalRequest(env,session.cookie),{...env,DB});
+    assert.equal(response.status,503);assert.equal(response.headers.get('set-cookie'),null);
+    assert.deepEqual(await response.json(),{error:'Session renewal is temporarily unavailable.'});
+  }
 });
