@@ -148,6 +148,14 @@ export default function Journey({ user, signIn, signOut, googleReady }: Props) {
       target?.querySelector<HTMLButtonElement>('.day-summary')?.focus({ preventScroll: true });
     }, 30);
   };
+  const changePage = (nextPage: number) => {
+    setPage(nextPage);
+    setOpenDay(null);
+    requestAnimationFrame(() => {
+      document.getElementById('reading-plan')?.scrollIntoView({ block: 'start', behavior: 'instant' });
+      document.getElementById('reading-plan-title')?.focus({ preventScroll: true });
+    });
+  };
   const filtered = PLAN.filter(d => {
     const count = d.chapters.filter(c => progress[c.id]?.checked).length;
     return filter === 'all' || (filter === 'unfinished' && count < 5) || (filter === 'completed' && count === 5);
@@ -264,7 +272,7 @@ export default function Journey({ user, signIn, signOut, googleReady }: Props) {
       <section className="tracker" id="reading-plan" aria-label="360-day reading tracker">
         <div className="tracker-controls feature-card">
           <div className="tracker-heading">
-            <div><p className="eyebrow">ONE DAY AT A TIME</p><h2>Your reading plan</h2><p>Open a day. Make space for the Word. Tick as you go.</p></div>
+            <div><p className="eyebrow">ONE DAY AT A TIME</p><h2 id="reading-plan-title" tabIndex={-1}>Your reading plan</h2><p>Open a day. Make space for the Word. Tick as you go.</p></div>
             <label className="range-picker"><span className="sr-only">Jump to reading days</span><select value={safePage} onChange={e => { setPage(Number(e.target.value)); setOpenDay(null); }}>{Array.from({length: pages}, (_, i) => <option key={i} value={i}>{filtered.length ? `Days ${filtered[i*15]?.day ?? 1}–${filtered[Math.min(i*15+14, filtered.length-1)]?.day ?? 360}` : 'No matching days'}</option>)}</select><ChevronDown size={16} aria-hidden="true"/></label>
           </div>
           <div className="tracker-toolbar">
@@ -311,7 +319,7 @@ export default function Journey({ user, signIn, signOut, googleReady }: Props) {
 
         <div className="pagination feature-card">
           <span>{visible.length ? `Days ${visible[0].day}–${visible.at(-1)!.day}` : 'No days'}<span className="pagination-total"> · {filter === 'all' ? '360' : filtered.length} total</span></span>
-          <div><button aria-label="Previous days" disabled={safePage === 0} onClick={() => {setPage(safePage-1);setOpenDay(null);}}><ChevronLeft size={17} aria-hidden="true"/><span>Previous</span></button><button aria-label="Next days" disabled={safePage === pages-1} onClick={() => {setPage(safePage+1);setOpenDay(null);}}><span>Next</span><ChevronRight size={17} aria-hidden="true"/></button></div>
+          <div><button aria-label="Previous days" disabled={safePage === 0} onClick={() => changePage(safePage-1)}><ChevronLeft size={17} aria-hidden="true"/><span>Previous</span></button><button aria-label="Next days" disabled={safePage === pages-1} onClick={() => changePage(safePage+1)}><span>Next</span><ChevronRight size={17} aria-hidden="true"/></button></div>
         </div>
       </section>
 
