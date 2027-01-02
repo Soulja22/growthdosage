@@ -3,5 +3,18 @@
   "framework": "nextjs",
   "installCommand": "npm ci",
   "buildCommand": "npm run build:vercel",
-  "outputDirectory": ".next"
+  "outputDirectory": ".next",
+  "redirects": [
+    {
+      "source": "/:path*",
+      "has": [
+        {
+          "type": "host",
+          "value": "growthdosage\\.vercel\\.app"
+        }
+      ],
+      "destination": "https://www.growthdosage.app/:path*",
+      "permanent": true
+    }
+  ]
 }
